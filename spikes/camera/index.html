@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>M0 カメラ試験 - cube-guide</title>
+<style>
+  :root { color-scheme: light dark; --bg:#111; --fg:#eee; --muted:#999; --line:#333; --accent:#4ea1ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; background:var(--bg); color:var(--fg);
+         padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 16px); }
+  h1 { font-size:16px; margin:12px 0 8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  button, select { font-size:15px; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:#222; color:var(--fg); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.4; }
+  label { font-size:14px; display:flex; gap:6px; align-items:center; }
+  #stage { position:relative; width:100%; max-width:640px; margin:0 auto; background:#000; border-radius:12px; overflow:hidden; }
+  #stage.mirror { transform: scaleX(-1); }
+  video { display:block; width:100%; height:auto; }
+  #grid { position:absolute; display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
+          border:2px solid rgba(255,255,255,.9); pointer-events:none; }
+  #grid div { border:1px solid rgba(255,255,255,.5); }
+  .swatches { display:grid; grid-template-columns:repeat(3,48px); gap:4px; }
+  .swatches div { width:48px; height:48px; border-radius:6px; font-size:9px; display:flex; align-items:flex-end; justify-content:center;
+                  color:#000; text-shadow:0 0 2px #fff; padding-bottom:2px; }
+  .faces { display:flex; gap:12px; flex-wrap:wrap; }
+  .face h3 { font-size:12px; margin:4px 0; color:var(--muted); font-weight:500; }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:12px; background:#1a1a1a; border:1px solid var(--line); padding:8px; border-radius:8px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .ok { color:#5fd38d; } .ng { color:#ff6b6b; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f6f6; --fg:#111; --muted:#666; --line:#ccc; }
+    button, select { background:#fff; } pre { background:#fff; } }
+</style>
+</head>
+<body>
+<h1>M0 カメラ試験（C-01〜C-04 の確認）</h1>
+<p class="muted">枠にキューブの1面を合わせ、「この面を記録」を押します。決まった順はありません（6面で分類の試験をします）。映像はこの端末の外には送りません。</p>
+
+<div class="row">
+  <button id="start" class="primary">カメラを開始</button>
+  <select id="facing">
+    <option value="environment">後ろカメラ</option>
+    <option value="user">前カメラ / PC 内カメラ</option>
+  </select>
+  <label><input type="checkbox" id="mirror"> 表示を左右反転</label>
+</div>
+
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+</div>
+
+<div class="row" style="align-items:flex-start; margin-top:12px">
+  <div>
+    <div class="muted">いま読み取っている色（実際の向き）</div>
+    <div id="live" class="swatches"></div>
+  </div>
+  <div style="flex:1; min-width:200px">
+    <div class="row">
+      <button id="capture" disabled>この面を記録（<span id="count">0</span>/6）</button>
+      <button id="reset">やり直す</button>
+    </div>
+    <div id="fps" class="muted"></div>
+  </div>
+</div>
+
+<div id="faces" class="faces"></div>
+<div id="analysis"></div>
+
+<h2 style="font-size:14px">環境の情報</h2>
+<pre id="env"></pre>
+<div class="row"><button id="copy">結果をコピー</button><span id="copied" class="muted"></span></div>
+<p class="muted">試してくれた方へ：「結果をコピー」を押してから、<a id="feedback" href="#" target="_blank" rel="noopener">感想フォーム</a>に貼り付けてください。送られるのは上の文字の情報だけで、映像や画像は送られません。</p>
+
+<canvas id="canvas" hidden></canvas>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+const FEEDBACK_URL = '';   // M0：Google フォームの URL を入れる（FR-12）
+const GRID_RATIO = 0.6;      // 映像の短辺に対する枠の大きさ
+const SAMPLE_RATIO = 0.4;    // 各マスの中央の何割を使うか（design.md 5-1）
+let stream = null, running = false, lastCells = null, faces = [];
+const envInfo = {};
+
+// ---------- 環境の情報（C-01, C-02） ----------
+function collectEnv() {
+  envInfo.日時 = new Date().toLocaleString('ja-JP');
+  envInfo.UA = navigator.userAgent;
+  envInfo.secureContext = window.isSecureContext;
+  envInfo.ホーム画面から起動 = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  envInfo.getUserMedia = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  envInfo.画面 = `${screen.width}x${screen.height} @${devicePixelRatio}`;
+  renderEnv();
+}
+function renderEnv() {
+  $('env').textContent = Object.entries(envInfo).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n');
+}
+
+// ---------- カメラ ----------
+async function startCamera() {
+  stopCamera();
+  if (!window.isSecureContext) { alertInline('HTTPS ではないためカメラを使えません。https:// で始まる URL で開いてください。'); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: $('facing').value }, width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+  } catch (e) {
+    alertInline(`カメラを開始できません：${e.name} ${e.message}`);
+    envInfo.カメラのエラー = `${e.name}: ${e.message}`; renderEnv(); return;
+  }
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  const track = stream.getVideoTracks()[0];
+  const s = track.getSettings ? track.getSettings() : {};
+  envInfo.カメラ = { label: track.label, facingMode: s.facingMode, width: s.width, height: s.height, frameRate: s.frameRate };
+  renderEnv();
+  // 前カメラは表示だけ反転するのが自然（C-04）
+  $('mirror').checked = $('facing').value === 'user';
+  applyMirror();
+  $('capture').disabled = false;
+  running = true;
+  requestAnimationFrame(loop);
+}
+function stopCamera() {
+  running = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+function applyMirror() { $('stage').classList.toggle('mirror', $('mirror').checked); }
+function alertInline(msg) { $('fps').innerHTML = `<span class="ng">${msg}</span>`; }
+
+// 枠の位置（映像の座標）
+function gridRect(vw, vh) {
+  const s = Math.min(vw, vh) * GRID_RATIO;
+  return { x: (vw - s) / 2, y: (vh - s) / 2, s };
+}
+function placeGrid() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return;
+  const r = gridRect(vw, vh), g = $('grid').style;
+  g.left = (r.x / vw * 100) + '%'; g.top = (r.y / vh * 100) + '%';
+  g.width = (r.s / vw * 100) + '%'; g.height = (r.s / vh * 100) + '%';
+}
+
+// ---------- 色の取得 ----------
+function median(arr) { arr.sort((a, b) => a - b); return arr[arr.length >> 1]; }
+
+function readCells() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return null;
+  // 処理を軽くするため、枠の部分だけを 240px 四方に縮めて読む
+  const r = gridRect(vw, vh), N = 240;
+  canvas.width = N; canvas.height = N;
+  ctx.drawImage(video, r.x, r.y, r.s, r.s, 0, 0, N, N);
+  const img = ctx.getImageData(0, 0, N, N).data;
+  const cell = N / 3, pad = cell * (1 - SAMPLE_RATIO) / 2, cells = [];
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+    const R = [], G = [], B = [];
+    const x0 = Math.floor(col * cell + pad), x1 = Math.floor((col + 1) * cell - pad);
+    const y0 = Math.floor(row * cell + pad), y1 = Math.floor((row + 1) * cell - pad);
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+      const i = (y * N + x) * 4; R.push(img[i]); G.push(img[i + 1]); B.push(img[i + 2]);
+    }
+    const rgb = [median(R), median(G), median(B)];
+    cells.push({ rgb, lab: rgbToLab(rgb) });
+  }
+  return cells;
+}
+
+// sRGB(D65) → Lab
+function rgbToLab([r, g, b]) {
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const R = lin(r), G = lin(g), B = lin(b);
+  let X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047;
+  let Y = (R * 0.2126 + G * 0.7152 + B * 0.0722);
+  let Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883;
+  const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  X = f(X); Y = f(Y); Z = f(Z);
+  return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const hex = ([r, g, b]) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+
+function renderSwatches(el, cells, labels) {
+  el.innerHTML = '';
+  cells.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.style.background = hex(c.rgb);
+    d.textContent = labels ? labels[i] : hex(c.rgb);
+    el.appendChild(d);
+  });
+}
+
+let frames = 0, t0 = performance.now();
+function loop() {
+  if (!running) return;
+  placeGrid();
+  const t = performance.now();
+  const cells = readCells();
+  if (cells) { lastCells = cells; renderSwatches($('live'), cells); }
+  frames++;
+  if (t - t0 > 1000) {
+    $('fps').textContent = `読み取り：${frames} 回/秒、1回 ${(performance.now() - t).toFixed(1)} ms（NFR-02 の目安）`;
+    frames = 0; t0 = t;
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------- 6 面の記録と分類（FR-02, C-03） ----------
+function capture() {
+  if (!lastCells || faces.length >= 6) return;
+  faces.push(lastCells.map(c => ({ rgb: [...c.rgb], lab: [...c.lab] })));
+  $('count').textContent = faces.length;
+  if (faces.length >= 6) $('capture').disabled = true;
+  renderFaces();
+}
+
+function classify() {
+  const centers = faces.map(f => f[4].lab);   // 各面の中心マスを基準にする
+  const result = faces.map(f => f.map(c => {
+    const ds = centers.map(ct => dist(c.lab, ct));
+    const sorted = [...ds].sort((a, b) => a - b);
+    return { k: ds.indexOf(sorted[0]), margin: sorted[1] - sorted[0] };   // margin が小さい = 自信が低い
+  }));
+  const counts = Array(faces.length).fill(0);
+  result.flat().forEach(r => counts[r.k]++);
+  // 基準点どうしの最も近い組（赤とオレンジなどが近すぎないか）
+  let minPair = { d: Infinity };
+  for (let i = 0; i < centers.length; i++) for (let j = i + 1; j < centers.length; j++) {
+    const d = dist(centers[i], centers[j]);
+    if (d < minPair.d) minPair = { d, i, j };
+  }
+  const lowConf = result.flat().map((r, idx) => ({ ...r, idx })).sort((a, b) => a.margin - b.margin).slice(0, 5);
+  return { result, counts, minPair, lowConf };
+}
+
+function renderFaces() {
+  const wrap = $('faces'); wrap.innerHTML = '';
+  let cls = null;
+  if (faces.length === 6) cls = classify();
+  faces.forEach((f, i) => {
+    const box = document.createElement('div'); box.className = 'face';
+    box.innerHTML = `<h3>面 ${i + 1}</h3>`;
+    const sw = document.createElement('div'); sw.className = 'swatches';
+    renderSwatches(sw, f, cls ? cls.result[i].map(r => '面' + (r.k + 1)) : null);
+    box.appendChild(sw); wrap.appendChild(box);
+  });
+  const a = $('analysis');
+  if (!cls) { a.innerHTML = ''; return; }
+  const allNine = cls.counts.every(c => c === 9);
+  a.innerHTML = `
+    <p>各色のマスの数：${cls.counts.map((c, i) => `面${i + 1}=${c}`).join('、')}
+      <b class="${allNine ? 'ok' : 'ng'}">${allNine ? '（すべて 9：OK）' : '（9 でない色あり：分類の失敗）'}</b></p>
+    <p>いちばん近い色の組：面${cls.minPair.i + 1} と 面${cls.minPair.j + 1}、距離 ${cls.minPair.d.toFixed(1)}
+      <span class="muted">（目安：20 未満だと紛らわしい）</span></p>`;
+  envInfo.分類の結果 = {
+    各色の数: cls.counts, すべて9: allNine,
+    最も近い組: `面${cls.minPair.i + 1}-面${cls.minPair.j + 1} ΔE=${cls.minPair.d.toFixed(1)}`,
+    中心の色: faces.map(f => hex(f[4].rgb))
+  };
+  renderEnv();
+}
+
+// ---------- 操作 ----------
+$('start').onclick = startCamera;
+$('facing').onchange = () => { if (stream) startCamera(); };
+$('mirror').onchange = applyMirror;
+$('capture').onclick = capture;
+$('reset').onclick = () => { faces = []; $('count').textContent = 0; $('capture').disabled = !stream; delete envInfo.分類の結果; renderFaces(); renderEnv(); };
+$('copy').onclick = async () => {
+  const note = prompt('照明の条件などのメモ（例：夜・天井の蛍光灯）', '') || '';
+  const text = `### ${envInfo.日時}\nメモ: ${note}\n\`\`\`\n${$('env').textContent}\n\`\`\``;
+  try { await navigator.clipboard.writeText(text); $('copied').textContent = 'コピーしました'; }
+  catch { $('copied').textContent = 'コピーできませんでした。上の枠を長押しで選択してください'; }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+if (FEEDBACK_URL) $('feedback').href = FEEDBACK_URL; else $('feedback').removeAttribute('href');
+collectEnv();
+</script>
+</body>
+</html>
