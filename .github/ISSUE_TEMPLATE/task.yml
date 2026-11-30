@@ -1,0 +1,25 @@
+name: タスク
+description: 実装・試験・文書などの作業
+labels: []
+body:
+  - type: input
+    id: req
+    attributes:
+      label: 要件 ID
+      description: 関係する FR / NFR / C / D（specs/requirements.md）
+      placeholder: FR-15, C-03
+    validations:
+      required: true
+  - type: textarea
+    id: todo
+    attributes:
+      label: やること
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了の条件
+      description: 何を確かめたら閉じてよいか
+    validations:
+      required: true
