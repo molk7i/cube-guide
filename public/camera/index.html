@@ -142,8 +142,11 @@ async function startCamera() {
   const s = track.getSettings ? track.getSettings() : {};
   envInfo.カメラ = { label: track.label, facingMode: s.facingMode, width: s.width, height: s.height, frameRate: s.frameRate };
   renderEnv();
-  // 前カメラは表示だけ反転するのが自然（C-04）
-  $('mirror').checked = $('facing').value === 'user';
+  // 自分の方を向いたカメラは、表示だけ鏡のように反転するのが自然（C-04, FR-09）。
+  // 選んだ項目ではなく、実際に使われたカメラで決める。Mac などのノート PC は前カメラしかなく、
+  // 「後ろカメラ」を選んでも前カメラになる。また PC のカメラは facingMode を返さないことが多いので、
+  // 「後ろ向き」と分かるとき以外は反転する
+  $('mirror').checked = s.facingMode !== 'environment';
   applyMirror();
   $('capture').disabled = false;
   running = true;
