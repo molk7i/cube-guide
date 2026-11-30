@@ -1,10 +1,11 @@
 // 開発の記録を作る（FR-16, #47）
 //
-// stage/ で始まる注釈付きタグごとに、その時点のアプリをビルドして <出力先>/<名前>/ に置き、
+// history/stages.json に書いた段階ごとに、そのコミットの時点のアプリをビルドして <出力先>/<名前>/ に置き、
 // 各段階を時系列に並べた一覧ページ <出力先>/index.html を作る。
 //   使い方：node scripts/build-history.mjs dist/history
-// タグの付け方：git tag -a stage/05-net-editor <コミット> -m "1 行目：見出し" -m "本文：説明"
-//   本文に「入口: camera/」の行を入れると、一覧から開く場所を変えられる
+// 段階の足し方：history/stages.json の末尾に { name, commit, title, body, entry? } を足す
+//   entry：一覧から開く場所（例 "camera/"）。なければトップ
+//   body の #番号 は PR へのリンクになる
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -18,16 +19,13 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-// タグの一覧（古い順）。%(*...) は注釈付きタグが指すコミットの情報
-const SEP = '\u001f', END = '\u001e';
-const raw = git('for-each-ref', 'refs/tags/stage/', '--sort=*committerdate',
-  `--format=%(refname:short)${SEP}%(contents:subject)${SEP}%(contents:body)${SEP}%(*committerdate:short)${SEP}%(*objectname)${END}`);
-const stages = raw.split(END).map(s => s.trim()).filter(Boolean).map(line => {
-  const [tag, title, body, date, commit] = line.split(SEP);
-  // 本文の「入口: camera/」の行で、一覧から開く場所を指定できる（なければトップ）
-  const m = body.match(/^入口[:：]\s*(\S+)\s*$/m);
-  return { tag, name: tag.replace(/^stage\//, ''), title, body: body.replace(/^入口[:：].*$/m, '').trim(), date, commit, entryPath: m?.[1] };
-});
+const stages = JSON.parse(readFileSync('history/stages.json', 'utf8')).map(s => ({
+  ...s,
+  commit: git('rev-parse', `${s.commit}^{commit}`),
+  date: git('show', '-s', '--format=%cs', s.commit),
+  body: s.body ?? '',
+  entryPath: s.entry,
+}));
 console.log(`段階：${stages.length} 個`);
 
 // 開発途中の記録だと分かる帯を、各ページの上に入れる
@@ -51,8 +49,8 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(outRoot, { recursive: true });
 for (const s of stages) {
   const src = join(work, s.name), out = join(outRoot, s.name);
-  console.log(`== ${s.tag}（${s.date}）`);
-  git('worktree', 'add', '--detach', src, s.tag);
+  console.log(`== ${s.name}（${s.date}）`);
+  git('worktree', 'add', '--detach', src, s.commit);
   try {
     if (existsSync(join(src, 'package.json'))) {
       // Vite のころ：その時点の依存で、記録用の場所に向けてビルドする

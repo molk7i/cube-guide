@@ -1,13 +1,11 @@
 # main に push すると GitHub Pages に公開する
 # npm run build の dist/ を公開する。試験ページは public/camera/ から dist/camera/ に入る
-# 開発の記録（stage/ のタグごとのページ）は dist/history/ に入る（FR-16）
+# 開発の記録（history/stages.json の段階ごとのページ）は dist/history/ に入る（FR-16）
 name: Pages
 
 on:
   push:
     branches: [main]
-  # 開発の記録のタグ（stage/*）を足したら、Actions の画面か API から手動で動かす（FR-16）。
-  # タグの push では動かさない（Pages は main からしか公開できない設定のため）
   workflow_dispatch:
 
 permissions:
@@ -26,10 +24,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # 公開するのは main の最新版。記録はタグの一覧から作るので、タグも含めて全部取ってくる
+      # 開発の記録は過去のコミットからビルドするので、履歴を全部取ってくる（FR-16）
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
