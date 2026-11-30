@@ -6,7 +6,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SOLVED, type Face, type State } from '../cube';
-import { BODY_COLOR, STANDARD_COLORS, type FaceColors } from './colors';
+import { BLANK_COLOR, BODY_COLOR, STANDARD_COLORS, type FaceColors } from './colors';
 import { CUBIE_SIZE, STICKER_SIZE, cubiePositions, stickerPlacement } from './layout';
 
 export class CubeView {
@@ -76,11 +76,11 @@ export class CubeView {
   }
 
   private paint() {
-    this.stickers.forEach((mat, i) => mat.color = new Color(this.colors[this.state[i] as Face]));
+    this.stickers.forEach((mat, i) => mat.color = new Color(this.colors[this.state[i] as Face] ?? BLANK_COLOR));
     this.requestRender();
   }
 
-  /** 表示する状態を変える（54 文字、URFDLB） */
+  /** 表示する状態を変える（54 文字、URFDLB。塗っていないマスは灰色） */
   setState(state: State) {
     this.state = state;
     this.paint();
