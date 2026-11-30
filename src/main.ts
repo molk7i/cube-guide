@@ -159,6 +159,8 @@ function renderGuide() {
     li.className = k < i ? 'past' : k === i ? 'now' : '';
   });
   $('moves').children[i]?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  // 次に回す手の矢印。回している途中と、終わったあとは消す（#16）
+  view?.showArrows(!animating && !player.done ? player.moves[i] : null);
   $<HTMLButtonElement>('btn-prev').disabled = i === 0;
   $<HTMLButtonElement>('btn-next').disabled = player.done;
   $('btn-play').textContent = playing ? S.pause : S.play;
@@ -189,6 +191,7 @@ $('btn-play').onclick = async () => {
 };
 $('btn-back').onclick = () => {
   playing = false; player = null;
+  view?.showArrows(null);
   view?.setState(current);
   setMode('input');
 };
