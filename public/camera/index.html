@@ -29,6 +29,11 @@
   .swatches div { width:48px; height:48px; border-radius:6px; font-size:9px; display:flex; align-items:flex-end; justify-content:center;
                   color:#000; text-shadow:0 0 2px #fff; padding-bottom:2px; }
   .faces { display:flex; gap:12px; flex-wrap:wrap; }
+  .swatches .dot { width:14px; height:14px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #0006; margin-bottom:4px; }
+  .chip { display:inline-block; width:16px; height:16px; border-radius:4px; vertical-align:-3px; box-shadow:0 0 0 1px #0004; }
+  .counts { display:flex; gap:10px; flex-wrap:wrap; margin:6px 0; }
+  .counts span { white-space:nowrap; }
+  .counts .bad { color:#ff6b6b; font-weight:700; }
   .face h3 { font-size:12px; margin:4px 0; color:var(--muted); font-weight:500; }
   pre { white-space:pre-wrap; word-break:break-all; font-size:12px; background:#1a1a1a; border:1px solid var(--line); padding:8px; border-radius:8px; }
   .muted { color:var(--muted); font-size:13px; }
@@ -93,11 +98,13 @@ const AUTO = {
   uniformDE: 20,    // 「近い」とみなす色の差（ΔE）
   stableDE: 10,     // 前のフレームとの色の差がこれ以下なら「止まっている」
   stableMs: 700,    // この時間止まっていたら記録する
-  newFaceDE: 12     // 中心の色が記録済みの面とこれ以上違えば「新しい面」
+  sameFaceDE: 15,   // 9 マスの色の差の平均がこれより小さければ「記録済みの面」（向きを回したものも含む）
+  dupCenterDE: 12   // 2 つの面の中心の色の差がこれより小さければ、片方はロゴで読み間違えたとみなす
 };
 let stableSince = 0, prevCells = null, audioCtx = null;
 const GRID_RATIO = 0.6;      // 映像の短辺に対する枠の大きさ
 const SAMPLE_RATIO = 0.4;    // 各マスの中央の何割を使うか（design.md 5-1）
+const CENTER_CORNER = [0.12, 0.26]; // 中心マスで読む四隅の範囲（マスの端から 12〜26%）。ロゴと黒い縁を避ける（C-11）
 let stream = null, running = false, lastCells = null, faces = [];
 const envInfo = {};
 
@@ -174,19 +181,43 @@ function readCells() {
   canvas.width = N; canvas.height = N;
   ctx.drawImage(video, r.x, r.y, r.s, r.s, 0, 0, N, N);
   const img = ctx.getImageData(0, 0, N, N).data;
-  const cell = N / 3, pad = cell * (1 - SAMPLE_RATIO) / 2, cells = [];
-  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
-    const R = [], G = [], B = [], px = [];
-    const x0 = Math.floor(col * cell + pad), x1 = Math.floor((col + 1) * cell - pad);
-    const y0 = Math.floor(row * cell + pad), y1 = Math.floor((row + 1) * cell - pad);
-    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
-      const i = (y * N + x) * 4; R.push(img[i]); G.push(img[i + 1]); B.push(img[i + 2]); px.push([img[i], img[i + 1], img[i + 2]]);
+  const cell = N / 3;
+
+  // 四角い範囲の画素を集める（2px おき）
+  const sample = (x0, x1, y0, y1) => {
+    const px = [];
+    for (let y = Math.floor(y0); y < Math.floor(y1); y += 2) for (let x = Math.floor(x0); x < Math.floor(x1); x += 2) {
+      const i = (y * N + x) * 4; px.push([img[i], img[i + 1], img[i + 2]]);
     }
-    const rgb = [median(R), median(G), median(B)];
+    return px;
+  };
+  const medianRgb = px => [0, 1, 2].map(ch => median(px.map(p => p[ch])));
+
+  const cells = [];
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+    const cx = col * cell, cy = row * cell;
+    let rgb, px, samples = null;
+    if (row === 1 && col === 1) {
+      // 中心マスはロゴが入っていることが多い（C-11）。真ん中を避け、四隅の小さな範囲を読む。
+      // 4 つのうち、ほかの 3 つと最も近いもの（多数派）をこのマスの色にする
+      const a = CENTER_CORNER[0] * cell, b = CENTER_CORNER[1] * cell;
+      const patches = [[a, b, a, b], [cell - b, cell - a, a, b], [a, b, cell - b, cell - a], [cell - b, cell - a, cell - b, cell - a]]
+        .map(([x0, x1, y0, y1]) => sample(cx + x0, cx + x1, cy + y0, cy + y1));
+      const meds = patches.map(medianRgb), labs = meds.map(rgbToLab);
+      const score = labs.map(l => labs.reduce((sum, m) => sum + dist(l, m), 0));
+      const best = score.indexOf(Math.min(...score));
+      rgb = meds[best];
+      px = patches.flat();
+      samples = sample(cx + cell * 0.12, cx + cell * 0.88, cy + cell * 0.12, cy + cell * 0.88);  // マス全体の画素
+    } else {
+      const pad = cell * (1 - SAMPLE_RATIO) / 2;
+      px = sample(cx + pad, cx + cell - pad, cy + pad, cy + cell - pad);
+      rgb = medianRgb(px);
+    }
     const lab = rgbToLab(rgb);
     // マスの中がほぼ同じ色か（シールが写っているか）を割合で測る
     const near = px.filter(p => dist(rgbToLab(p), lab) < AUTO.uniformDE).length;
-    cells.push({ rgb, lab, uniform: near / px.length });
+    cells.push({ rgb, lab, uniform: near / px.length, samples });
   }
   return cells;
 }
@@ -210,7 +241,14 @@ function renderSwatches(el, cells, labels) {
   cells.forEach((c, i) => {
     const d = document.createElement('div');
     d.style.background = hex(c.rgb);
-    d.textContent = labels ? labels[i] : hex(c.rgb);
+    if (labels) {
+      // labels は判定した色（その面の中心マスの色）。マスの上に丸で重ねる
+      const dot = document.createElement('span');
+      dot.className = 'dot'; dot.style.background = labels[i];
+      d.appendChild(dot);
+    } else {
+      d.textContent = hex(c.rgb);
+    }
     el.appendChild(d);
   });
 }
@@ -231,21 +269,39 @@ function loop() {
 }
 
 // ---------- 6 面の記録と分類（FR-02, C-03） ----------
+// 面を 90° 回したときのマスの位置（新しい位置 i に来るのは、元の位置 ROT[i] のマス）
+const ROT = [6, 3, 0, 7, 4, 1, 8, 5, 2];
+
+// 記録済みの面か：4 つの向きのどれかで、9 マスの色の差の平均が小さければ同じ面
+// 中心マスだけで判定すると、ロゴで中心を読み間違えたときに別の面を「記録済み」と誤る（C-11）
+function isRecorded(cells) {
+  return faces.some(f => {
+    let idx = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    for (let turn = 0; turn < 4; turn++) {
+      const mean = idx.reduce((sum, k, i) => sum + dist(f[k].lab, cells[i].lab), 0) / 9;
+      if (mean < AUTO.sameFaceDE) return true;
+      idx = idx.map(k => ROT[k]);
+    }
+    return false;
+  });
+}
+
 function setStatus(text) { $('autoStatus').textContent = text; }
 
-// 自動で記録する（FR-15）：9 マスすべてにシールが写り、新しい面で、0.7 秒止まっていたら記録
+// 自動で記録する（FR-15）：周りの 8 マスにシールが写り、新しい面で、0.7 秒止まっていたら記録
 function autoCheck(cells) {
   if (!$('auto').checked) { setStatus(''); return; }
   if (faces.length >= 6) { setStatus('6 面すべて記録しました'); return; }
   const now = performance.now();
   const moved = !prevCells || cells.some((c, i) => dist(c.lab, prevCells[i].lab) > AUTO.stableDE);
   prevCells = cells;
-  if (!cells.every(c => c.uniform >= AUTO.uniform)) {
+  // 中心マスはロゴで色が混ざることがあるので、周りの 8 マスだけで「シールが写っているか」を見る（C-11）
+  if (!cells.every((c, k) => k === 4 || c.uniform >= AUTO.uniform)) {
     stableSince = 0;
     setStatus(`キューブの面を枠いっぱいに合わせてください（${faces.length}/6）`);
     return;
   }
-  if (faces.some(f => dist(f[4].lab, cells[4].lab) < AUTO.newFaceDE)) {
+  if (isRecorded(cells)) {
     stableSince = 0;
     setStatus(`記録済みの面です。次の面を向けてください（${faces.length}/6）`);
     return;
@@ -271,7 +327,7 @@ function signalCaptured() {
 
 function capture() {
   if (!lastCells || faces.length >= 6) return;
-  faces.push(lastCells.map(c => ({ rgb: [...c.rgb], lab: [...c.lab] })));
+  faces.push(lastCells.map(c => ({ rgb: [...c.rgb], lab: [...c.lab], samples: c.samples })));
   signalCaptured();
   $('count').textContent = faces.length;
   if (faces.length >= 6) $('capture').disabled = true;
@@ -279,22 +335,49 @@ function capture() {
 }
 
 function classify() {
-  const centers = faces.map(f => f[4].lab);   // 各面の中心マスを基準にする
-  const result = faces.map(f => f.map(c => {
-    const ds = centers.map(ct => dist(c.lab, ct));
+  // 各面の中心マスの色を、その面の色（基準）にする
+  const refLab = faces.map(f => f[4].lab), refRgb = faces.map(f => f[4].rgb);
+
+  // 2 つの面の中心が同じ色に見えたら、片方はロゴなどで読み間違えている（C-11）。
+  // どの中心にもない「6 色目」を、中心以外のマスから推理して置き換える
+  let fixedFace = null;
+  let dup = null;
+  for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
+    if (!dup && dist(refLab[i], refLab[j]) < AUTO.dupCenterDE) dup = { i, j };
+  }
+  if (dup) {
+    const five = refLab.filter((_, k) => k !== dup.j);
+    const others = faces.flatMap(f => f.filter((_, k) => k !== 4));
+    // 5 色のどれからも遠いマス 8 個（6 色目の、中心以外の 8 マス）
+    const far = others.map(c => ({ c, d: Math.min(...five.map(r => dist(c.lab, r))) }))
+      .sort((a, b) => b.d - a.d).slice(0, 8).map(x => x.c);
+    const avg = arr => [0, 1, 2].map(ch => arr.reduce((sum, v) => sum + v[ch], 0) / arr.length);
+    const sixthLab = avg(far.map(c => c.lab)), sixthRgb = avg(far.map(c => c.rgb)).map(Math.round);
+    // 中心マスの画素に 6 色目が多く含まれるほうを、読み間違えた面とする
+    const share = k => {
+      const px = faces[k][4].samples || [];
+      return px.filter(p => dist(rgbToLab(p), sixthLab) < 25).length / Math.max(1, px.length);
+    };
+    fixedFace = share(dup.i) >= share(dup.j) ? dup.i : dup.j;
+    refLab[fixedFace] = sixthLab; refRgb[fixedFace] = sixthRgb;
+  }
+
+  const result = faces.map((f, fi) => f.map((c, k) => {
+    if (k === 4) return { k: fi, margin: Infinity };   // 中心マスはその面の色
+    const ds = refLab.map(ct => dist(c.lab, ct));
     const sorted = [...ds].sort((a, b) => a - b);
     return { k: ds.indexOf(sorted[0]), margin: sorted[1] - sorted[0] };   // margin が小さい = 自信が低い
   }));
   const counts = Array(faces.length).fill(0);
   result.flat().forEach(r => counts[r.k]++);
-  // 基準点どうしの最も近い組（赤とオレンジなどが近すぎないか）
+  // 基準どうしの最も近い組（赤とオレンジなどが近すぎないか）
   let minPair = { d: Infinity };
-  for (let i = 0; i < centers.length; i++) for (let j = i + 1; j < centers.length; j++) {
-    const d = dist(centers[i], centers[j]);
+  for (let i = 0; i < refLab.length; i++) for (let j = i + 1; j < refLab.length; j++) {
+    const d = dist(refLab[i], refLab[j]);
     if (d < minPair.d) minPair = { d, i, j };
   }
   const lowConf = result.flat().map((r, idx) => ({ ...r, idx })).sort((a, b) => a.margin - b.margin).slice(0, 5);
-  return { result, counts, minPair, lowConf };
+  return { result, counts, minPair, lowConf, refRgb, fixedFace };
 }
 
 function renderFaces() {
@@ -305,21 +388,29 @@ function renderFaces() {
     const box = document.createElement('div'); box.className = 'face';
     box.innerHTML = `<h3>面 ${i + 1}</h3>`;
     const sw = document.createElement('div'); sw.className = 'swatches';
-    renderSwatches(sw, f, cls ? cls.result[i].map(r => '面' + (r.k + 1)) : null);
+    renderSwatches(sw, f, cls ? cls.result[i].map(r => hex(cls.refRgb[r.k])) : null);
     box.appendChild(sw); wrap.appendChild(box);
   });
   const a = $('analysis');
   if (!cls) { a.innerHTML = ''; return; }
   const allNine = cls.counts.every(c => c === 9);
+  const chip = k => `<span class="chip" style="background:${hex(cls.refRgb[k])}"></span>`;
+  const similar = cls.minPair.d < 20;
   a.innerHTML = `
-    <p>各色のマスの数：${cls.counts.map((c, i) => `面${i + 1}=${c}`).join('、')}
-      <b class="${allNine ? 'ok' : 'ng'}">${allNine ? '（すべて 9：OK）' : '（9 でない色あり：分類の失敗）'}</b></p>
-    <p>いちばん近い色の組：面${cls.minPair.i + 1} と 面${cls.minPair.j + 1}、距離 ${cls.minPair.d.toFixed(1)}
-      <span class="muted">（目安：20 未満だと紛らわしい）</span></p>`;
+    <p><b class="${allNine ? 'ok' : 'ng'}">${allNine
+      ? '✅ 正しく読み取れました（6 色とも 9 マスずつあります）'
+      : '⚠️ 色の数が合いません。どこかのマスの色を読み間違えています'}</b></p>
+    ${cls.fixedFace !== null ? `<p>ℹ️ 面 ${cls.fixedFace + 1} の中心マスは、ロゴなどで色を読み取れなかったため、ほかのマスから ${chip(cls.fixedFace)} と推理しました</p>` : ''}
+    <p class="muted">キューブは 6 色が 9 マスずつ（合計 54 マス）なので、正しく読めればどの色も 9 マスになります。マスの上の丸は、アプリがその色だと判断した色です。</p>
+    <div class="counts">${cls.counts.map((c, k) => `<span class="${c === 9 ? '' : 'bad'}">${chip(k)} ${c} マス</span>`).join('')}</div>
+    <p>いちばん似ている 2 色：${chip(cls.minPair.i)} ${chip(cls.minPair.j)}
+      色の差 ${cls.minPair.d.toFixed(1)}
+      <span class="muted">${similar ? '（20 より小さいので、見分けにくい組です）' : '（20 以上あるので、見分けられています）'}</span></p>`;
   envInfo.分類の結果 = {
-    各色の数: cls.counts, すべて9: allNine,
-    最も近い組: `面${cls.minPair.i + 1}-面${cls.minPair.j + 1} ΔE=${cls.minPair.d.toFixed(1)}`,
-    中心の色: faces.map(f => hex(f[4].rgb))
+    各色の数: cls.counts, 正しく読めた: allNine,
+    いちばん似ている2色: `${hex(cls.refRgb[cls.minPair.i])} と ${hex(cls.refRgb[cls.minPair.j])} 差=${cls.minPair.d.toFixed(1)}`,
+    中心の色: cls.refRgb.map(hex),
+    中心を推理した面: cls.fixedFace === null ? 'なし' : cls.fixedFace + 1
   };
   renderEnv();
 }
