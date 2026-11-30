@@ -1,5 +1,6 @@
 # main に push すると GitHub Pages に公開する
 # npm run build の dist/ を公開する。試験ページは public/camera/ から dist/camera/ に入る
+# 開発の記録（history/stages.json の段階ごとのページ）は dist/history/ に入る（FR-16）
 name: Pages
 
 on:
@@ -23,7 +24,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # 開発の記録は過去のコミットからビルドするので、履歴を全部取ってくる（FR-16）
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -31,6 +35,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: node scripts/build-history.mjs dist/history
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
