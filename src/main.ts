@@ -2,6 +2,7 @@ import { MOVE_NAMES, SOLVED, applyMoves, validate, type Move } from './cube';
 import { NetEditor } from './editor/net-editor';
 import { EMPTY_INPUT } from './editor/net';
 import { describeMove } from './guide/describe';
+import { holdDiagram } from './guide/hold';
 import { GuidePlayer } from './guide/player';
 import { Solver } from './solver';
 import { strings } from './strings';
@@ -18,7 +19,10 @@ app.innerHTML = `
   </header>
 
   <section id="guide" class="only-guide">
-    <p class="hold">${S.hold}</p>
+    <div class="hold">
+      <div class="hold-figure">${holdDiagram(STANDARD_COLORS)}</div>
+      <div><p><b>${S.hold}</b></p><p class="muted">${S.holdNote}</p></div>
+    </div>
     <div class="guide-head">
       <span id="progress" class="progress"></span>
       <label class="speed">${S.speed}
@@ -135,6 +139,7 @@ const speed = () => Number($<HTMLSelectElement>('speed').value);
 function startGuide(state: string, moves: Move[]) {
   player = new GuidePlayer(state, moves);
   view?.setState(state);
+  view?.resetView();   // 画面のキューブも持ち方の図と同じ向き（白が上、緑が手前）にそろえる（FR-08）
   $('moves').innerHTML = moves.map((m, i) => `<li data-i="${i}">${m}</li>`).join('');
   setMode('guide');
   window.scrollTo({ top: 0 });

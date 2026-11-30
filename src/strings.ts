@@ -26,6 +26,8 @@ export const strings = {
     preparing: '手順を計算する準備をしています…',
     solving: '手順を計算しています…',
     hold: '白い面を上、緑の面を手前にして持ってください。この持ち方のまま、最後まで回します。',
+    holdLabels: { up: '上：白', front: '手前：緑', right: '右：赤' },
+    holdNote: '持ち方を変えると、手順がずれてしまいます。途中で向きが分からなくなったら、図と同じ向きに持ち直してください。',
     progress: (i: number, n: number) => `${i} / ${n} 手`,
     next: '次へ',
     prev: '戻る',
