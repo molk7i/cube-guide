@@ -46,7 +46,10 @@ body[data-mode="input"] .only-guide, body[data-mode="guide"] .only-input { displ
 .solve:disabled { background: #8886; }
 
 /* ---------- 案内 ---------- */
-.hold { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+.hold { display: flex; gap: 12px; align-items: center; background: color-mix(in srgb, var(--accent) 12%, transparent);
+        border-radius: 12px; padding: 8px 12px; font-size: 14px; }
+.hold p { margin: 2px 0; }
+.hold-figure { flex: none; line-height: 0; }
 .guide-head { display: flex; justify-content: space-between; align-items: center; }
 .progress { font-weight: 700; }
 .speed { font-size: 14px; }
