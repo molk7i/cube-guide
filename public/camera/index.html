@@ -29,6 +29,11 @@
   .swatches div { width:48px; height:48px; border-radius:6px; font-size:9px; display:flex; align-items:flex-end; justify-content:center;
                   color:#000; text-shadow:0 0 2px #fff; padding-bottom:2px; }
   .faces { display:flex; gap:12px; flex-wrap:wrap; }
+  .swatches .dot { width:14px; height:14px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #0006; margin-bottom:4px; }
+  .chip { display:inline-block; width:16px; height:16px; border-radius:4px; vertical-align:-3px; box-shadow:0 0 0 1px #0004; }
+  .counts { display:flex; gap:10px; flex-wrap:wrap; margin:6px 0; }
+  .counts span { white-space:nowrap; }
+  .counts .bad { color:#ff6b6b; font-weight:700; }
   .face h3 { font-size:12px; margin:4px 0; color:var(--muted); font-weight:500; }
   pre { white-space:pre-wrap; word-break:break-all; font-size:12px; background:#1a1a1a; border:1px solid var(--line); padding:8px; border-radius:8px; }
   .muted { color:var(--muted); font-size:13px; }
@@ -210,7 +215,14 @@ function renderSwatches(el, cells, labels) {
   cells.forEach((c, i) => {
     const d = document.createElement('div');
     d.style.background = hex(c.rgb);
-    d.textContent = labels ? labels[i] : hex(c.rgb);
+    if (labels) {
+      // labels は判定した色（その面の中心マスの色）。マスの上に丸で重ねる
+      const dot = document.createElement('span');
+      dot.className = 'dot'; dot.style.background = labels[i];
+      d.appendChild(dot);
+    } else {
+      d.textContent = hex(c.rgb);
+    }
     el.appendChild(d);
   });
 }
@@ -305,20 +317,26 @@ function renderFaces() {
     const box = document.createElement('div'); box.className = 'face';
     box.innerHTML = `<h3>面 ${i + 1}</h3>`;
     const sw = document.createElement('div'); sw.className = 'swatches';
-    renderSwatches(sw, f, cls ? cls.result[i].map(r => '面' + (r.k + 1)) : null);
+    renderSwatches(sw, f, cls ? cls.result[i].map(r => hex(faces[r.k][4].rgb)) : null);
     box.appendChild(sw); wrap.appendChild(box);
   });
   const a = $('analysis');
   if (!cls) { a.innerHTML = ''; return; }
   const allNine = cls.counts.every(c => c === 9);
+  const chip = k => `<span class="chip" style="background:${hex(faces[k][4].rgb)}"></span>`;
+  const similar = cls.minPair.d < 20;
   a.innerHTML = `
-    <p>各色のマスの数：${cls.counts.map((c, i) => `面${i + 1}=${c}`).join('、')}
-      <b class="${allNine ? 'ok' : 'ng'}">${allNine ? '（すべて 9：OK）' : '（9 でない色あり：分類の失敗）'}</b></p>
-    <p>いちばん近い色の組：面${cls.minPair.i + 1} と 面${cls.minPair.j + 1}、距離 ${cls.minPair.d.toFixed(1)}
-      <span class="muted">（目安：20 未満だと紛らわしい）</span></p>`;
+    <p><b class="${allNine ? 'ok' : 'ng'}">${allNine
+      ? '✅ 正しく読み取れました（6 色とも 9 マスずつあります）'
+      : '⚠️ 色の数が合いません。どこかのマスの色を読み間違えています'}</b></p>
+    <p class="muted">キューブは 6 色が 9 マスずつ（合計 54 マス）なので、正しく読めればどの色も 9 マスになります。マスの上の丸は、アプリがその色だと判断した色です。</p>
+    <div class="counts">${cls.counts.map((c, k) => `<span class="${c === 9 ? '' : 'bad'}">${chip(k)} ${c} マス</span>`).join('')}</div>
+    <p>いちばん似ている 2 色：${chip(cls.minPair.i)} ${chip(cls.minPair.j)}
+      色の差 ${cls.minPair.d.toFixed(1)}
+      <span class="muted">${similar ? '（20 より小さいので、見分けにくい組です）' : '（20 以上あるので、見分けられています）'}</span></p>`;
   envInfo.分類の結果 = {
-    各色の数: cls.counts, すべて9: allNine,
-    最も近い組: `面${cls.minPair.i + 1}-面${cls.minPair.j + 1} ΔE=${cls.minPair.d.toFixed(1)}`,
+    各色の数: cls.counts, 正しく読めた: allNine,
+    いちばん似ている2色: `${hex(faces[cls.minPair.i][4].rgb)} と ${hex(faces[cls.minPair.j][4].rgb)} 差=${cls.minPair.d.toFixed(1)}`,
     中心の色: faces.map(f => hex(f[4].rgb))
   };
   renderEnv();
