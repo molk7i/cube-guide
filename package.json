@@ -1,0 +1,27 @@
+{
+  "name": "cube-guide",
+  "version": "0.0.0",
+  "description": "キューブをカメラで読み取り、揃える手順を 1 手ずつ見せる PWA",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run --passWithNoTests"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/molk7i/cube-guide.git"
+  },
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/molk7i/cube-guide/issues"
+  },
+  "homepage": "https://github.com/molk7i/cube-guide#readme",
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  },
+  "private": true,
+  "type": "module"
+}

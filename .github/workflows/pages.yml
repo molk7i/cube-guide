@@ -1,5 +1,5 @@
 # main に push すると GitHub Pages に公開する
-# M0 の間は spikes/ をそのまま公開。M1 からは npm run build の dist/ に切り替える（tasks.md M1）
+# npm run build の dist/ を公開する。試験ページは public/camera/ から dist/camera/ に入る
 name: Pages
 
 on:
@@ -24,9 +24,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: spikes
+          path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
