@@ -1,0 +1,4 @@
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+body { margin: 0; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+#app { max-width: 640px; margin: 0 auto; }
+.muted { opacity: .7; font-size: 14px; }

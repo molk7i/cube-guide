@@ -59,7 +59,8 @@
 
 ## 6. 配信
 
-- `.github/workflows/pages.yml`：main への push で公開する。M0 の間は `spikes/` をそのまま、M1 からは `npm run build` の `dist/` を公開する
+- `.github/workflows/pages.yml`：main への push で `npm test` → `npm run build` を行い、`dist/` を公開する
+- M0 の試験ページは `public/camera/` に置き、`/cube-guide/camera/` で引き続き開ける
 - URL：`https://molk7i.github.io/cube-guide/`（独自ドメインは必要になってから）
 - Vite の `base` は `/cube-guide/` にする（サブパスで配信されるため）
 - Actions のバージョンはメジャーで固定する（自宅サーバーのイメージと同じ考え方）
