@@ -19,6 +19,8 @@
   label { font-size:14px; display:flex; gap:6px; align-items:center; }
   #stage { position:relative; width:100%; max-width:640px; margin:0 auto; background:#000; border-radius:12px; overflow:hidden; }
   #stage.mirror { transform: scaleX(-1); }
+  #stage.flash::after { content:''; position:absolute; inset:0; background:rgba(255,255,255,.6); }
+  #autoStatus { font-size:16px; font-weight:600; text-align:center; margin:8px 0; min-height:1.4em; }
   video { display:block; width:100%; height:auto; }
   #grid { position:absolute; display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
           border:2px solid rgba(255,255,255,.9); pointer-events:none; }
@@ -37,7 +39,7 @@
 </head>
 <body>
 <h1>M0 カメラ試験（C-01〜C-04 の確認）</h1>
-<p class="muted">枠にキューブの1面を合わせ、「この面を記録」を押します。決まった順はありません（6面で分類の試験をします）。映像はこの端末の外には送りません。</p>
+<p class="muted">枠にキューブの1面を合わせて少し止めると、自動で記録します（「この面を記録」でも記録できます）。決まった順はありません（6面で分類の試験をします）。映像はこの端末の外には送りません。</p>
 
 <div class="row">
   <button id="start" class="primary">カメラを開始</button>
@@ -46,12 +48,15 @@
     <option value="user">前カメラ / PC 内カメラ</option>
   </select>
   <label><input type="checkbox" id="mirror"> 表示を左右反転</label>
+  <label><input type="checkbox" id="auto" checked> 自動で記録</label>
 </div>
 
 <div id="stage">
   <video id="video" playsinline muted autoplay></video>
   <div id="grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
 </div>
+
+<div id="autoStatus"></div>
 
 <div class="row" style="align-items:flex-start; margin-top:12px">
   <div>
@@ -82,6 +87,15 @@
 const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
 const FEEDBACK_URL = '';   // M0：Google フォームの URL を入れる（FR-12）
+// 自動で記録する条件（FR-15）。M0 で実測して調整する
+const AUTO = {
+  uniform: 0.6,     // マスの中の画素のうち、マスの代表色に近いものの割合がこれ以上なら「シールが写っている」
+  uniformDE: 20,    // 「近い」とみなす色の差（ΔE）
+  stableDE: 10,     // 前のフレームとの色の差がこれ以下なら「止まっている」
+  stableMs: 700,    // この時間止まっていたら記録する
+  newFaceDE: 12     // 中心の色が記録済みの面とこれ以上違えば「新しい面」
+};
+let stableSince = 0, prevCells = null, audioCtx = null;
 const GRID_RATIO = 0.6;      // 映像の短辺に対する枠の大きさ
 const SAMPLE_RATIO = 0.4;    // 各マスの中央の何割を使うか（design.md 5-1）
 let stream = null, running = false, lastCells = null, faces = [];
@@ -103,6 +117,7 @@ function renderEnv() {
 
 // ---------- カメラ ----------
 async function startCamera() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch { audioCtx = null; }
   stopCamera();
   if (!window.isSecureContext) { alertInline('HTTPS ではないためカメラを使えません。https:// で始まる URL で開いてください。'); return; }
   try {
@@ -161,14 +176,17 @@ function readCells() {
   const img = ctx.getImageData(0, 0, N, N).data;
   const cell = N / 3, pad = cell * (1 - SAMPLE_RATIO) / 2, cells = [];
   for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
-    const R = [], G = [], B = [];
+    const R = [], G = [], B = [], px = [];
     const x0 = Math.floor(col * cell + pad), x1 = Math.floor((col + 1) * cell - pad);
     const y0 = Math.floor(row * cell + pad), y1 = Math.floor((row + 1) * cell - pad);
     for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
-      const i = (y * N + x) * 4; R.push(img[i]); G.push(img[i + 1]); B.push(img[i + 2]);
+      const i = (y * N + x) * 4; R.push(img[i]); G.push(img[i + 1]); B.push(img[i + 2]); px.push([img[i], img[i + 1], img[i + 2]]);
     }
     const rgb = [median(R), median(G), median(B)];
-    cells.push({ rgb, lab: rgbToLab(rgb) });
+    const lab = rgbToLab(rgb);
+    // マスの中がほぼ同じ色か（シールが写っているか）を割合で測る
+    const near = px.filter(p => dist(rgbToLab(p), lab) < AUTO.uniformDE).length;
+    cells.push({ rgb, lab, uniform: near / px.length });
   }
   return cells;
 }
@@ -203,7 +221,7 @@ function loop() {
   placeGrid();
   const t = performance.now();
   const cells = readCells();
-  if (cells) { lastCells = cells; renderSwatches($('live'), cells); }
+  if (cells) { lastCells = cells; renderSwatches($('live'), cells); autoCheck(cells); }
   frames++;
   if (t - t0 > 1000) {
     $('fps').textContent = `読み取り：${frames} 回/秒、1回 ${(performance.now() - t).toFixed(1)} ms（NFR-02 の目安）`;
@@ -213,9 +231,48 @@ function loop() {
 }
 
 // ---------- 6 面の記録と分類（FR-02, C-03） ----------
+function setStatus(text) { $('autoStatus').textContent = text; }
+
+// 自動で記録する（FR-15）：9 マスすべてにシールが写り、新しい面で、0.7 秒止まっていたら記録
+function autoCheck(cells) {
+  if (!$('auto').checked) { setStatus(''); return; }
+  if (faces.length >= 6) { setStatus('6 面すべて記録しました'); return; }
+  const now = performance.now();
+  const moved = !prevCells || cells.some((c, i) => dist(c.lab, prevCells[i].lab) > AUTO.stableDE);
+  prevCells = cells;
+  if (!cells.every(c => c.uniform >= AUTO.uniform)) {
+    stableSince = 0;
+    setStatus(`キューブの面を枠いっぱいに合わせてください（${faces.length}/6）`);
+    return;
+  }
+  if (faces.some(f => dist(f[4].lab, cells[4].lab) < AUTO.newFaceDE)) {
+    stableSince = 0;
+    setStatus(`記録済みの面です。次の面を向けてください（${faces.length}/6）`);
+    return;
+  }
+  if (moved || !stableSince) stableSince = now;
+  const progress = Math.min(1, (now - stableSince) / AUTO.stableMs);
+  setStatus(`そのまま動かさないでください… ${Math.round(progress * 100)}%`);
+  if (progress >= 1) { stableSince = 0; capture(); }
+}
+
+// 記録したことを、画面の光・音・振動で知らせる（キューブを見ていても気づけるように）
+function signalCaptured() {
+  $('stage').classList.add('flash');
+  setTimeout(() => $('stage').classList.remove('flash'), 200);
+  if (navigator.vibrate) navigator.vibrate(80);
+  if (audioCtx) {
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.frequency.value = 880; gain.gain.value = 0.1;
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.12);
+  }
+}
+
 function capture() {
   if (!lastCells || faces.length >= 6) return;
   faces.push(lastCells.map(c => ({ rgb: [...c.rgb], lab: [...c.lab] })));
+  signalCaptured();
   $('count').textContent = faces.length;
   if (faces.length >= 6) $('capture').disabled = true;
   renderFaces();
