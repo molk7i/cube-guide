@@ -16,7 +16,7 @@
 - 新しい作業を見つけたら、tasks.md ではなく Issue を作る（マイルストーンとラベルを付ける）
 - マイルストーンを閉じるときに specs を実装に合わせる
 
-## コマンド（M1 以降）
+## コマンド
 - `npm run dev`：開発（localhost なのでカメラも使える）
 - `npm test`：`cube/` のテスト
 - `npm run build`：`dist/` を作る（GitHub Actions が Pages に公開する）
