@@ -2,12 +2,16 @@
 // 必要なときだけ描き直す（回しているとき・状態が変わったとき）。スマホの電池を減らさないため
 import {
   AmbientLight, BoxGeometry, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3, WebGLRenderer,
+  MeshStandardMaterial, type Object3D, PerspectiveCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { SOLVED, type Face, type State } from '../cube';
+import { SOLVED, type Face, type Move, type State } from '../cube';
 import { BLANK_COLOR, BODY_COLOR, STANDARD_COLORS, type FaceColors } from './colors';
 import { CUBIE_SIZE, STICKER_SIZE, cubiePositions, stickerPlacement } from './layout';
+
+const FACE_AXIS: Record<Face, [number, number, number]> = {
+  U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1],
+};
 
 export class CubeView {
   private renderer: WebGLRenderer;
@@ -90,6 +94,58 @@ export class CubeView {
   setColors(colors: Partial<FaceColors>) {
     this.colors = { ...this.colors, ...colors };
     this.paint();
+  }
+
+  /**
+   * 1 手を回すアニメーション（#15）。回し終えたら to の状態を表示する。
+   * 回している途中で次が来たら、前のが終わってから回す
+   */
+  animateMove(move: Move, to: State, ms = 400): Promise<void> {
+    const run = () => this.turnLayer(move, ms).then(() => this.setState(to));
+    this.queue = this.queue.then(run, run);
+    return this.queue;
+  }
+  private queue: Promise<void> = Promise.resolve();
+
+  private turnLayer(move: Move, ms: number): Promise<void> {
+    const axis = new Vector3(...FACE_AXIS[move[0] as Face]);
+    // 外から見て時計回り＝外向きの軸のまわりに -90°（右手系）
+    const quarter = move.endsWith('2') ? 2 : move.endsWith("'") ? -1 : 1;
+    const angle = -Math.PI / 2 * quarter;
+    // 回す段の部品（立方体とシール）を集め、回転用のグループに入れる
+    const pivot = new Group();
+    this.cube.add(pivot);
+    const layer = this.cube.children.filter(o => o !== pivot && o.position.dot(axis) > 0.5);
+    const saved = layer.map(o => ({ o, p: o.position.clone(), q: o.quaternion.clone() }));
+    layer.forEach(o => pivot.add(o));
+    if (ms <= 0) return Promise.resolve(this.finishTurn(pivot, saved));
+    return new Promise(resolve => {
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - t0) / ms);
+        const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;   // ゆっくり始まり、ゆっくり止まる
+        pivot.quaternion.setFromAxisAngle(axis, angle * eased);
+        this.renderNow();
+        if (t < 1) requestAnimationFrame(step);
+        else { this.finishTurn(pivot, saved); resolve(); }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  /** 回し終えたら、部品を元の位置に戻す（色は setState で塗り直すので、見た目は回したあとになる） */
+  private finishTurn(pivot: Group, saved: { o: Object3D; p: Vector3; q: Quaternion }[]) {
+    for (const { o, p, q } of saved) {
+      this.cube.add(o);
+      o.position.copy(p);
+      o.quaternion.copy(q);
+    }
+    this.cube.remove(pivot);
+  }
+
+  private renderNow() {
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** 視点を最初の向きに戻す */

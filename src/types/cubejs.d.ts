@@ -11,3 +11,6 @@ declare module 'cubejs' {
     solve(maxDepth?: number): string;
   }
 }
+
+// solve() などを Cube に足すモジュール（読み込むだけで使える）
+declare module 'cubejs/lib/solve.js';
