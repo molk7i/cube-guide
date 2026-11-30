@@ -14,3 +14,6 @@ export const STANDARD_COLORS: FaceColors = {
 };
 
 export const BODY_COLOR = '#111111';
+
+/** まだ色を塗っていないマス */
+export const BLANK_COLOR = '#9a9a9a';
