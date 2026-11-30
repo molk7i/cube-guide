@@ -1,13 +1,38 @@
 // view/：three.js でキューブを描き、指・マウスで視点を回せるようにする（FR-04, #12）
 // 必要なときだけ描き直す（回しているとき・状態が変わったとき）。スマホの電池を減らさないため
 import {
-  AmbientLight, BoxGeometry, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, type Object3D, PerspectiveCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderer,
+  AmbientLight, BoxGeometry, Color, DirectionalLight, Group, Matrix4, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, type Object3D, PerspectiveCamera, PlaneGeometry, Quaternion, Scene, Shape, ShapeGeometry,
+  Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SOLVED, type Face, type Move, type State } from '../cube';
 import { BLANK_COLOR, BODY_COLOR, STANDARD_COLORS, type FaceColors } from './colors';
 import { CUBIE_SIZE, STICKER_SIZE, cubiePositions, stickerPlacement } from './layout';
+import { arrowPlacements } from './arrows';
+
+const ARROW_COLOR = '#b026ff';   // シールの 6 色と見分けやすい紫
+const ARROW_EDGE = '#ffffff';
+
+/** +x 向きの矢印の形（長さ 2.1 くらい）。double なら矢じりを 2 つ重ねる（180°） */
+function arrowShape(double: boolean, grow = 0): Shape {
+  const w = 0.09 + grow, hw = 0.26 + grow, hl = 0.42 + grow;
+  const tip = 1.0 + grow, tail = -1.0 - grow;
+  const neck = tip - hl;
+  const s = new Shape();
+  s.moveTo(tail, -w);
+  if (double) {
+    const neck2 = neck - hl * 0.75;
+    s.lineTo(neck2, -w); s.lineTo(neck2, -hw); s.lineTo(neck2 + hl, 0 - 0.001);
+    s.lineTo(neck, -hw + 0.0001); s.lineTo(tip, 0); s.lineTo(neck, hw - 0.0001);
+    s.lineTo(neck2 + hl, 0.001); s.lineTo(neck2, hw); s.lineTo(neck2, w);
+  } else {
+    s.lineTo(neck, -w); s.lineTo(neck, -hw); s.lineTo(tip, 0); s.lineTo(neck, hw); s.lineTo(neck, w);
+  }
+  s.lineTo(tail, w);
+  s.closePath();
+  return s;
+}
 
 const FACE_AXIS: Record<Face, [number, number, number]> = {
   U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1],
@@ -25,6 +50,8 @@ export class CubeView {
   private frameRequested = false;
   /** 小さな立方体とシールをまとめたもの。#15 の回転アニメーションで段ごとに動かす */
   readonly cube = new Group();
+  /** 回す向きの矢印（#16）。段を回すときに一緒に回らないよう、cube とは別にする */
+  private arrows = new Group();
 
   constructor(private container: HTMLElement) {
     this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
@@ -43,6 +70,7 @@ export class CubeView {
 
     this.build();
     this.scene.add(this.cube);
+    this.scene.add(this.arrows);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enablePan = false;
@@ -146,6 +174,30 @@ export class CubeView {
   private renderNow() {
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** 次に回す手の向きを、まわりの面に矢印で示す。null なら消す（#16, FR-14） */
+  showArrows(move: Move | null) {
+    for (const child of [...this.arrows.children]) {
+      this.arrows.remove(child);
+      if (child instanceof Mesh) child.geometry.dispose();
+    }
+    if (move) {
+      const fill = new MeshBasicMaterial({ color: ARROW_COLOR });
+      const edge = new MeshBasicMaterial({ color: ARROW_EDGE });
+      for (const a of arrowPlacements(move)) {
+        const x = new Vector3(...a.dir), z = new Vector3(...a.normal), y = z.clone().cross(x);
+        const basis = new Matrix4().makeBasis(x, y, z);
+        // 白い縁を少し大きく下に敷き、どの色のシールの上でも見えるようにする
+        for (const [mat, grow, lift] of [[edge, 0.06, 0.02], [fill, 0, 0.03]] as const) {
+          const m = new Mesh(new ShapeGeometry(arrowShape(a.double, grow)), mat);
+          m.quaternion.setFromRotationMatrix(basis);
+          m.position.set(...a.center).addScaledVector(z, lift);
+          this.arrows.add(m);
+        }
+      }
+    }
+    this.requestRender();
   }
 
   /** 視点を最初の向きに戻す */
